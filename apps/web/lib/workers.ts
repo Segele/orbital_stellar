@@ -12,7 +12,7 @@ import {
  *
  * Mirrors the store pattern in `@/lib/registry` (a `globalThis` singleton so
  * the demo server keeps one in-memory copy). The shape extends the worker-core
- * {@link Verdict} with a `txHash` so each verdict can link out to
+ * {@link Verdict} with a `txHash` so each on-chain verdict can link out to
  * stellar.expert, and an optional `label` for display.
  *
  * This is demo data: it is seeded deterministically on first access. In
@@ -21,8 +21,11 @@ import {
  */
 
 export type OperatorVerdict = Verdict & {
-  /** Stellar transaction hash, for linking out to stellar.expert. */
-  txHash: string;
+  /**
+   * Stellar transaction hash, for linking out to stellar.expert. `null` marks a
+   * seeded sample verdict, which has no transaction behind it.
+   */
+  txHash: string | null;
   /** Human-readable operator display name. */
   label?: string;
 };
@@ -56,22 +59,6 @@ function stellarExpertNetwork(): string {
 
 export function stellarExpertTxUrl(txHash: string): string {
   return `https://stellar.expert/explorer/${stellarExpertNetwork()}/tx/${txHash}`;
-}
-
-/** Stable 64-char hex from a seed string (FNV-1a + xorshift mixing). */
-function pseudoHash(seed: string): string {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < seed.length; i++) {
-    h ^= seed.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  let out = "";
-  let x = h;
-  for (let i = 0; i < 16; i++) {
-    x = Math.imul(x ^ (x >>> 13), 0x5bd1e995) >>> 0;
-    out += x.toString(16).padStart(8, "0");
-  }
-  return out.slice(0, 64).padEnd(64, "0");
 }
 
 class OperatorVerdictStore {
@@ -186,7 +173,7 @@ function seedOperators(store: OperatorVerdictStore): void {
         at,
         outcome: isMiss ? "miss" : "success",
         latencyMs: latency,
-        txHash: pseudoHash(`${op.id}-${i}`),
+        txHash: null,
         label: op.label,
       });
     }
