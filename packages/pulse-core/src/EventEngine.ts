@@ -560,6 +560,10 @@ export class EventEngine {
         pollIntervalMs: config.soroban.pollIntervalMs,
         startLedgerLookback: config.soroban.startLedgerLookback,
         pageLimit: config.soroban.pageLimit,
+        // The engine's pipeline (contract filters, taxonomy, ABI decode) reads
+        // base64 XDR `topic`/`value`. With "json" the RPC sends `topicJson` /
+        // `valueJson` instead, and events arrive with no topics and no data.
+        xdrFormat: "base64",
         onEvent: async (event) => this.handleSorobanEvent(event),
       });
 
