@@ -1,3 +1,4 @@
+import { appendFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { describe, it, expect, afterEach } from "vitest";
 import { Contract, Keypair, nativeToScVal, rpc as SorobanRpc } from "@stellar/stellar-sdk";
@@ -22,6 +23,22 @@ const CONTRACT_FN = process.env.SOROBAN_CONTRACT_FN ?? "ping";
 const hasConfig = Boolean(
   REGISTRY_CONTRACT_ID && REGISTRY_PUBLISHER_SECRET && CONTRACT_ID && INVOKER_SECRET,
 );
+
+// Testnet storage rent can make `publish` cost more than a transaction fee can
+// hold (uint32 stroops, about 429 XLM): the registry extends each new entry by
+// 180 days, and testnet rent climbs steeply while its state is over the network's
+// target size. Nothing in this repo can fix that, so the live loop is skipped
+// for that error alone and runs again once fees drop.
+const FEE_OVER_LIMIT = "exceeds the maximum uint32 value";
+
+function reportSkippedPublish(reason: string): void {
+  const note = `Registry publish loop SKIPPED: testnet publish fee is over the transaction limit, so nobody can publish to the testnet registry right now. ${reason}`;
+  console.warn(note);
+  // Shown on the run's summary page, so a green run does not hide the skip.
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `> [!WARNING]\n> ${note}\n`);
+  }
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -121,17 +138,24 @@ describe.runIf(shouldRun)("ABI registry integration loop", () => {
 
   it.runIf(hasConfig)(
     "publishes a spec, subscribes to the contract, and receives decodedData from the live on-chain registry",
-    async () => {
+    async (ctx) => {
       const registry = createDefaultAbiRegistryClient();
       registry.clearCache?.();
 
-      await publishDemoEmitterSpec({
-        rpcUrl: RPC_URL,
-        registryContractId: REGISTRY_CONTRACT_ID,
-        publisherSecret: REGISTRY_PUBLISHER_SECRET,
-        contractId: CONTRACT_ID,
-        version: `it-${Date.now()}`,
-      });
+      try {
+        await publishDemoEmitterSpec({
+          rpcUrl: RPC_URL,
+          registryContractId: REGISTRY_CONTRACT_ID,
+          publisherSecret: REGISTRY_PUBLISHER_SECRET,
+          contractId: CONTRACT_ID,
+          version: `it-${Date.now()}`,
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!message.includes(FEE_OVER_LIMIT)) throw error;
+        reportSkippedPublish(message.match(/Got \d+/)?.[0] ?? "");
+        ctx.skip();
+      }
 
       const spec = await waitFor(async () => {
         const resolved = await registry.getSpec(CONTRACT_ID);
